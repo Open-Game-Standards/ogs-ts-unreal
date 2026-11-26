@@ -571,6 +571,29 @@ int main(int argc, char** argv)
             Check("deriver: uneven physics steps without velocity do not spike", worstOfAll < 100);
         }
         {
+            const double cases[][3] = { { 60, 1000, 0 }, { 60, 50, 0 }, { 70, 60, 0 }, { 60, 50, 0.0004 },
+                                        { 70, 60, 0.0004 }, { 144, 50, 0.0004 }, { 45, 60, 0.0004 } };
+            const double speed = 7, startAt = 1.5, stopAt = 4.5;
+            double worstNet = 0;
+            for (const auto& c : cases)
+            {
+                BodyDynamicsDeriver d;
+                double net = 0, previous = 0;
+                for (int i = 0; i < (int)(c[0] * 6); i++)
+                {
+                    const double t = i / c[0] + c[2] * std::sin(i * 1.7);
+                    const double step = std::floor(t * c[1]) / c[1];
+                    const double travelled = speed * (std::min)((std::max)(step - startAt, 0.0), stopAt - startAt);
+                    d.Sample(i == 0 ? 1.0 / c[0] : t - previous, { 0, 0, (float)travelled }, { 0, 0, 0, 1 });
+                    if (i > 0) net += d.SpecificForce.Z * (t - previous);
+                    previous = t;
+                }
+                worstNet = (std::max)(worstNet, std::abs(net));
+            }
+            std::printf("rest to rest, no velocity: worst net speed change %.2f m/s\n", worstNet);
+            Check("deriver: rest to rest without velocity reports no net speed change", worstNet < 0.05 * speed);
+        }
+        {
             BodyDynamicsDeriver d;
             double x = 0, v = 40;
             float surge[180]{}, low = 0;
