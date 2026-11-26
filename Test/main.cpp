@@ -9,12 +9,14 @@
 // <corpusDir> defaults to ../../OGS-Telemetry-Standard/conformance
 #include "OgsTelemetry/OgsTelemetryWire.h"
 #include "OgsTelemetry/OgsTelemetryFrame.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 using namespace ogs::telemetry;
 
@@ -537,13 +539,64 @@ int main(int argc, char** argv)
                 t += (float)dt;
             }
             d.Sample(dt, { 0, 0, t + 50.0f }, { 0, 0, 0, 1 }); // strike 1: jump
-            Check("deriver: teleport strike 1 derives a spike, not a reset",
-                  d.SpecificForce.Z > 1000.0f);
+            Check("deriver: teleport strike 1 is filtered out, not a spike or a reset",
+                  std::abs(d.SpecificForce.Z) < 1.0f);
             d.Sample(dt, { 0, 0, t }, { 0, 0, 0, 1 }); // strike 2: back on the normal path
             Check("deriver: teleport without velocity resets on sustained inconsistency",
                   std::abs(d.SpecificForce.Y - g) < 1e-3f &&
                   std::abs(d.SpecificForce.Z) < 1e-3f &&
                   std::abs(d.AngularVelocity.Y) < 1e-6f);
+        }
+        {
+            const double cases[][2] = { { 60, 50 }, { 60, 61 }, { 90, 50 }, { 144, 50 }, { 144, 60 },
+                                        { 165, 60 }, { 60, 100 }, { 60, 120 }, { 45, 60 } };
+            double worstOfAll = 0;
+            for (const auto& c : cases)
+            {
+                BodyDynamicsDeriver d;
+                std::vector<float> surge;
+                double previous = 0;
+                for (int i = 0; i < (int)(c[0] * 6); i++)
+                {
+                    const double t = (i + 0.1 * std::sin(i * 1.7)) / c[0];
+                    const double step = std::floor(t * c[1]) / c[1];
+                    d.Sample(i == 0 ? 1.0 / c[0] : t - previous, { 0, 0, (float)(30 * step) }, { 0, 0, 0, 1 });
+                    previous = t;
+                    if (t > 1.5) surge.push_back(std::abs(d.SpecificForce.Z));
+                }
+                std::sort(surge.begin(), surge.end());
+                worstOfAll = (std::max)(worstOfAll, (double)surge[(size_t)(0.99 * surge.size())]);
+            }
+            std::printf("uneven physics steps, no velocity: nearly-worst false surge %.1f\n", worstOfAll);
+            Check("deriver: uneven physics steps without velocity do not spike", worstOfAll < 100);
+        }
+        {
+            BodyDynamicsDeriver d;
+            double x = 0, v = 40;
+            float surge[180]{}, low = 0;
+            for (int i = 0; i < 180; i++)
+            {
+                if (i >= 90 && i < 99) v -= 100 * dt;
+                if (i > 0) x += v * dt;
+                d.Sample(dt, { 0, 0, (float)x }, { 0, 0, 0, 1 });
+                surge[i] = d.SpecificForce.Z;
+                low = (std::min)(low, surge[i]);
+            }
+            int at = 90;
+            while (at < 180 && surge[at] > low / 2) at++;
+            std::printf("sudden hit, no velocity: peak %.0f of -100, half peak after %d frames\n", low, at - 90);
+            Check("deriver: a sudden hit survives the position estimate", low <= -75 && at - 90 <= 4);
+        }
+        {
+            BodyDynamicsDeriver d;
+            float peak = 0;
+            for (int i = 0; i < 120; i++)
+            {
+                const double offset = i >= 60 ? 50 : 0;
+                d.Sample(dt, { 0, 0, (float)(20 * i * dt + offset) }, { 0, 0, 0, 1 });
+                if (i > 20) peak = (std::max)(peak, std::abs(d.SpecificForce.Z));
+            }
+            Check("deriver: a single position jump without velocity causes no spike", peak < 1.0f);
         }
         { // C-12: specific force reacts to the declared gravity vector
             BodyDynamicsDeriver d;
