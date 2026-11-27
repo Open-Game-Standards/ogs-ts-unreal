@@ -553,11 +553,12 @@ void UTelemetryPublisherComponent::TickComponent(
 
     SendDiscovery();
     // schedule by accumulation: advancing from the previous due time (not the
-    // late send time) keeps the long-run rate at MotionHz whatever the frame
+    // send time) keeps the long-run rate at MotionHz whatever the frame
     // rate; a stall of more than one interval resyncs to now
     const double Interval = 1.0 / FMath::Max(MotionHz, 1.0);
     const double Due = LastMotion + Interval;
-    if (Clock >= Due - 1e-6)
+    constexpr double MotionEarlyShare = 0.25;
+    if (Clock >= Due - Interval * MotionEarlyShare)
     {
         SendMotion();
         LastMotion = (LastMotion < -1e17 || Clock - Due > Interval) ? Clock : Due;
