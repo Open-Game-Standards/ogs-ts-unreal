@@ -124,10 +124,21 @@ binary:canonical` leaves every corpus vector unchanged.
 ## Pause
 
 The publisher keeps streaming while the game is paused and reports the
-pause on the ratified `session.paused` channel ([CONVENTIONS C-11](https://github.com/Open-Game-Standards/OGS-Telemetry-Standard/blob/main/CONVENTIONS.md#c-11-pause)), so motion
+pause on the ratified `session.paused` channel ([CONVENTIONS C-11](https://github.com/Open-Game-Standards/OGS-Telemetry-Standard/blob/main/CONVENTIONS.md#c-11-pause-and-control)), so motion
 rigs and haptics come to rest instead of freezing mid-move or dropping
 the session. A paused world (`SetGamePaused`) is detected automatically (`bAutoDetectPause`; the component ticks even when paused);
 games that pause another way call `SetPaused` (Blueprint-callable). Nothing to wire.
+
+## Control
+
+If your game can tell when the player isn't controlling the object (menus,
+loading, destroyed, spectating), call `DeclareInControl` in `BeginPlay` and
+`SetInControl` as the state changes. Motion frames carry `session.inControl`
+and no dynamics while it's false, and events still go out.
+
+NaN and infinity never reach the wire. A channel without a finite value is
+left out of that frame (`haptics.*` and `ffb.*` send 0), and a non-finite
+pose holds the last finite one.
 
 ## Wiring your game's values
 

@@ -9,6 +9,7 @@
 // <corpusDir> defaults to ../../OGS-Telemetry-Standard/conformance
 #include "OgsTelemetry/OgsTelemetryWire.h"
 #include "OgsTelemetry/OgsTelemetryFrame.h"
+#include <limits>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -711,6 +712,69 @@ int main(int argc, char** argv)
         Check("events: a 60-event burst splits into frames within the budget", ok);
         Check("events: the split covers every event once, in order", contiguous && next == burst.size());
         Check("events: a small burst stays one frame", PlanEventFrames({ burst[0], burst[1] }, 1.0).size() == 1);
+    }
+
+    {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        auto motion = [](WireBuilder& w, const MotionObjectInput& o) {
+            BuildMotion(w, 1.0, { o });
+            return w.Wrap(FrameType::Motion);
+        };
+        auto value = [](uint16_t id, double number, bool zero) {
+            ChannelValueInput c; c.Id = id; c.Number = number; c.ZeroWhenUnknown = zero;
+            return c;
+        };
+
+        MotionObjectInput good; good.Name = "car"; good.Position = { 1, 2, 3 };
+        good.Orientation = { 0, 1, 0, 0 };
+        MotionObjectInput bad = good;
+        bad.Position = { nan, 2, 3 }; bad.Orientation = { inf, 0, 0, 1 };
+        bad.HasBodyDynamics = true; bad.SpecificForce = { nan, 0, 0 };
+        bad.HasLocalGravity = true; bad.LocalGravity = { 0, inf, 0 };
+        bad.Channels = { value(0, nan, false), value(1, 1e300, false), value(2, inf, true) };
+        MotionObjectInput expected = good;
+        expected.Channels = { value(2, 0, true) };
+        WireBuilder held, clean;
+        motion(held, good);
+        Check("finite: bad pose holds, bad values drop, bad force sends 0",
+              motion(held, bad) == motion(clean, expected));
+
+        EventInput dropped; dropped.Name = "a"; dropped.Intensity = nan;
+        EventInput kept; kept.Name = "b"; kept.Duration = inf;
+        kept.HasDirection = true; kept.Direction = { nan, 0, 0 };
+        EventInput cleaned; cleaned.Name = "b";
+        BuildEventFrame(held, 1.0, { dropped, kept });
+        BuildEventFrame(clean, 1.0, { cleaned });
+        Check("finite: events", held.W == clean.W);
+
+        Environment env; env.HasAtmosphere = true; env.AirDensity = nan; env.Gravity = inf;
+        env.HasGravityVector = true; env.GravityVector = { nan, 0, 0 };
+        ObjectDecl obj; obj.Name = "car";
+        ChannelDecl range; range.Name = "engine.rpm"; obj.Channels = { range };
+        ObjectDecl badObj = obj;
+        badObj.Channels[0].HasRange = true; badObj.Channels[0].Max = inf;
+        BuildDiscovery(held, 1, 1, "g", env, { badObj });
+        BuildDiscovery(clean, 1, 1, "g", Environment{}, { obj });
+        Check("finite: discovery", held.W == clean.W);
+        Environment before; before.SetGravity({ nan, 0, 0 });
+        Check("finite: non-finite gravity is ignored", before.Gravity == Environment{}.Gravity);
+
+        Check("finite: force and vibration names",
+              IsForceOrVibration("ffb.steering.torque") && IsForceOrVibration("haptics.x.amplitude") &&
+              !IsForceOrVibration("ffb.pitch.travel") && !IsForceOrVibration("engine.rpm"));
+
+        BodyDynamicsDeriver a, d;
+        for (int i = 0; i < 40; i++)
+        {
+            const Vec3 p{ 0, 0, 0.1f * i * i / 36.0f };
+            a.Sample(1.0 / 60, p, Quat{});
+            if (i == 20) d.Sample(1.0 / 60, { nan, 0, 0 }, Quat{});
+            else d.Sample(1.0 / 60, p, Quat{});
+        }
+        Check("finite: deriver survives a bad sample",
+              Finite(d.SpecificForce) && Finite(d.AngularVelocity) &&
+              std::fabs(d.SpecificForce.Z - a.SpecificForce.Z) < 0.5f);
     }
 
     std::printf("conformance: %d passed, %d failed\n", g_pass, g_fail);

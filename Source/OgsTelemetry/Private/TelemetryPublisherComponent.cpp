@@ -176,6 +176,25 @@ void UTelemetryPublisherComponent::SetPaused(bool bPaused)
     bManualPaused = bPaused;
 }
 
+void UTelemetryPublisherComponent::DeclareInControl()
+{
+    if (Bindings.IsValidIndex(InControlChannel.Id)) return;
+    InControlChannel = DeclareBooleanChannel(TEXT("session.inControl"));
+    if (Bindings.IsValidIndex(InControlChannel.Id))
+        Bindings[InControlChannel.Id].bBoolValue = bInControl;
+}
+
+void UTelemetryPublisherComponent::SetInControl(bool bControlling)
+{
+    bInControl = bControlling;
+    if (!Bindings.IsValidIndex(InControlChannel.Id))
+    {
+        DeclareInControl();
+        return;
+    }
+    Bindings[InControlChannel.Id].bBoolValue = bControlling;
+}
+
 void UTelemetryPublisherComponent::ClearEvents()
 {
     PendingEvents.Reset();
@@ -437,7 +456,6 @@ void UTelemetryPublisherComponent::SendDiscovery()
 
 void UTelemetryPublisherComponent::SendMotion()
 {
-    WireBuilder B;
     MotionObjectInput O;
     O.Name = TCHAR_TO_UTF8(*ObjectName);
 
@@ -454,7 +472,7 @@ void UTelemetryPublisherComponent::SendMotion()
 
     // C-11: nothing is measured while the simulation is stopped, and a
     // derivative across the pause boundary is meaningless
-    if (bHasBodyDynamics && !bPausedNow)
+    if (bHasBodyDynamics && !bPausedNow && bInControl)
     {
         O.HasBodyDynamics = true;
         O.SpecificForce = BodySpecificForce;
@@ -473,14 +491,15 @@ void UTelemetryPublisherComponent::SendMotion()
         C.Id = (uint16_t)i;
         if (Bindings[i].bBool) { C.Boolean = b; C.IsBool = true; }
         else C.Number = v;
+        C.ZeroWhenUnknown = IsForceOrVibration(Declarations[i].Name);
         O.Channels.push_back(C);
     }
     if (MotionPlan.empty())
         MotionPlan = PlanMotionParts(O.Channels.size(), O.Name);
     if (MotionPlan.size() == 1)
     {
-        BuildMotion(B, Clock, { O }, Generation);
-        Send(FrameType::Motion, B.Wrap(FrameType::Motion));
+        BuildMotion(MotionBuilder, Clock, { O }, Generation);
+        Send(FrameType::Motion, MotionBuilder.Wrap(FrameType::Motion));
         return;
     }
     // parts back-to-back: the pose and the first values in part 0, the rest
@@ -495,8 +514,8 @@ void UTelemetryPublisherComponent::SendMotion()
         Part.ChannelsOnly = p > 0;
         Part.Channels.assign(All.begin() + (std::ptrdiff_t)Range.first,
                              All.begin() + (std::ptrdiff_t)(Range.first + Range.second));
-        BuildMotion(B, Clock, { Part }, Generation, p, Count);
-        Send(FrameType::Motion, B.Wrap(FrameType::Motion));
+        BuildMotion(MotionBuilder, Clock, { Part }, Generation, p, Count);
+        Send(FrameType::Motion, MotionBuilder.Wrap(FrameType::Motion));
     }
 }
 

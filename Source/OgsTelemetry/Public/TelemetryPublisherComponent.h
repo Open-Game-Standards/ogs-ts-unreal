@@ -133,6 +133,13 @@ public:
     UFUNCTION(BlueprintPure, Category = "OGS")
     bool IsReportingPause() const { return bPausedNow; }
 
+    UFUNCTION(BlueprintCallable, Category = "OGS")
+    void DeclareInControl();
+    UFUNCTION(BlueprintCallable, Category = "OGS")
+    void SetInControl(bool bControlling);
+    UFUNCTION(BlueprintPure, Category = "OGS")
+    bool IsInControl() const { return bInControl; }
+
     /// Drops every queued and not-yet-sent event - for a host that goes
     /// inactive (respawn, level change) and must not have stale stimuli
     /// reach the receiver afterwards. Pausing does this by itself.
@@ -230,6 +237,9 @@ private:
     int64 SessionStartUnixUs = 0;
     bool bLocked = false;
     FOgsChannelHandle PauseChannel;
+    FOgsChannelHandle InControlChannel;
+    bool bInControl = true;
+    ogs::telemetry::WireBuilder MotionBuilder;
     bool bManualPaused = false, bPausedNow = false;
     bool bEventsPaused = false;   // pause state the event queue last saw
     int64 SendFailures = 0;
