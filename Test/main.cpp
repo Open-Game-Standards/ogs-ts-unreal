@@ -42,6 +42,21 @@ static std::vector<uint8_t> HexToBytes(const std::filesystem::path& p)
     return bytes;
 }
 
+static uint64_t FirstObjectData(const std::vector<uint8_t>& datagram)
+{
+    const size_t words = 16, objectsSlot = 2;
+    auto word = [&](size_t i) {
+        uint64_t v = 0;
+        for (int k = 7; k >= 0; k--) v = (v << 8) | datagram.at(words + i * 8 + k);
+        return v;
+    };
+    auto target = [&](size_t at) { return at + 1 + ((int32_t)(uint32_t)word(at) >> 2); };
+    const size_t root = target(0);
+    const size_t rootData = (word(0) >> 32) & 0xFFFF;
+    const size_t tag = target(root + rootData + objectsSlot);
+    return ((word(tag) >> 32) & 0xFFFF) ? word(tag + 1) : 0;
+}
+
 // the corpus's discovery environment (manifest inputs), not the defaults
 static Environment CorpusEnvironment()
 {
@@ -364,6 +379,24 @@ int main(int argc, char** argv)
         }
         Check("budget: 500 values split into parts", plan.size() > 1 && total == 500);
         Check("budget: every motion part within 1,400 bytes", partsWithin);
+    }
+    {
+        const uint64_t orientationBit = 1ull << 17, positionBit = 1ull << 18;
+        ObjectDecl flagged; flagged.Name = "sim_car";
+        flagged.OrientationUnmeasured = true; flagged.PositionUnmeasured = true;
+        for (int channels : { 1, 300 })
+        {
+            flagged.Channels.assign(channels, { "sim.channel", "m/s", "A channel description", 0, 0, false });
+            auto pages = PaginateDiscovery(1, 42, "paging-test", Environment{}, { flagged }, 2);
+            const uint64_t data = FirstObjectData(pages.front());
+            Check(channels == 1 ? "unmeasured pose: both flags in an unpaged frame"
+                                : "unmeasured pose: both flags on the first of several pages",
+                  (data & orientationBit) && (data & positionBit));
+        }
+        ObjectDecl measured; measured.Name = "sim_car";
+        auto pages = PaginateDiscovery(1, 42, "paging-test", Environment{}, { measured }, 0);
+        Check("unmeasured pose: flags clear by default",
+              !(FirstObjectData(pages.front()) & (orientationBit | positionBit)));
     }
     { // straight-down gravity stays the scalar form
         Environment env;
